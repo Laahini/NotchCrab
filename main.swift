@@ -598,6 +598,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let hideItem = NSMenuItem(title: "Hide crab", action: #selector(toggleHidden), keyEquivalent: "")
     private var hotKeyRef: EventHotKeyRef?
     private var offKeyRef: EventHotKeyRef?
+    private var lastVisibilityCheck = Date.distantPast
     private let loginItem = NSMenuItem(title: "Launch at login", action: #selector(toggleLogin), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -691,16 +692,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = menu
     }
 
+    /// macOS can give the icon a slot in the menu bar and still not draw it, so the
+    /// frame alone isn't enough: look for a real menu bar window at that position.
+    private func iconIsOnScreen(notchRight: CGFloat) -> Bool {
+        guard let f = statusItem.button?.window?.frame, f.minX >= notchRight,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+        else { return false }
+        // The menu bar windows belong to Control Center on newer macOS, to the app itself on older ones.
+        var owners: Set<pid_t> = [ProcessInfo.processInfo.processIdentifier]
+        for a in NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter") {
+            owners.insert(a.processIdentifier)
+        }
+        let level = Int(CGWindowLevelForKey(.statusWindow))
+        return list.contains { w in
+            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, owners.contains(pid),
+                  w[kCGWindowLayer as String] as? Int == level,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat], let x = b["X"] else { return false }
+            return abs(x - f.minX) < 8
+        }
+    }
+
     private func updateStatusIcon() {
         statusItem.isVisible = !model.hidden
         let g = NotchGeometry.current()
-        if let f = statusItem.button?.window?.frame, g.width > 0 {
-            // The icon counts as visible only if it sits right of the notch.
-            model.needsOverlay = f.minX < g.screen.frame.midX + g.width / 2
-        } else if g.width > 0 {
-            model.needsOverlay = true
-        } else {
+        if g.width == 0 {
             model.needsOverlay = false   // no notch: the menu bar icon is always visible
+        } else if Date().timeIntervalSince(lastVisibilityCheck) > 1 {
+            lastVisibilityCheck = Date()
+            model.needsOverlay = !iconIsOnScreen(notchRight: g.screen.frame.midX + g.width / 2)
         }
         let st = SceneState(phase: model.phase == .alert ? .alert : .idle, expanded: false,
                             elapsed: Date().timeIntervalSince(model.phaseStart),
