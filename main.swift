@@ -19,6 +19,12 @@ extension Notification.Name {
 
 enum Phase { case idle, alert, drinking, happy }
 
+enum Animal: String, CaseIterable {
+    case crab, fish, dog, pig, frog
+    var name: String { self == .dog ? "Goldendoodle" : rawValue.capitalized }
+    var word: String { self == .dog ? "pup" : rawValue }
+}
+
 struct SceneState {
     var phase: Phase
     var expanded: Bool
@@ -26,7 +32,7 @@ struct SceneState {
     var notchW: CGFloat
     var notchH: CGFloat
     var nextMinutes: Int
-    var hidden = false
+    var animal = Animal.crab
 }
 
 @MainActor
@@ -36,7 +42,9 @@ final class CrabModel: ObservableObject {
     @Published var notchW: CGFloat = 0
     @Published var notchH: CGFloat = 24
     @Published var paused = false
-    @Published var needsOverlay = true
+    @Published var animal = Animal(rawValue: UserDefaults.standard.string(forKey: "animal") ?? "") ?? .crab {
+        didSet { UserDefaults.standard.set(animal.rawValue, forKey: "animal") }
+    }
     @Published var hidden = UserDefaults.standard.bool(forKey: "crabHidden") {
         didSet { UserDefaults.standard.set(hidden, forKey: "crabHidden") }
     }
@@ -239,6 +247,10 @@ func makePose(_ s: SceneState, _ t: Double) -> CrabPose {
         p.snapL = 0.25 + 0.1 * sin(t * 3)
         p.snapR = wave > 0 ? 0.5 + 0.5 * sin(t * 15) : 0.25
         p.legAmp = 1.2; p.legFreq = 2.2
+        if s.animal != .crab {
+            p.leftClaw = clawPos(-1, -0.7, 8)
+            p.rightClaw = clawPos(1, -0.7 + 1.5 * wave + 0.25 * wave * sin(t * 15), 8 + 2 * wave)
+        }
         let b = (t + 1.3).truncatingRemainder(dividingBy: 4.2)
         p.eyeOpen = b > 4.0 ? max(0.08, 1 - sin((b - 4.0) / 0.2 * .pi)) : 1
         p.look = CGPoint(x: sin(t * 0.6) * 0.9, y: 0.25)
@@ -375,29 +387,7 @@ func drawCrab(_ ctx: inout GraphicsContext, _ p: CrabPose, _ t: Double) {
         c.stroke(m, with: .color(ink), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
     }
 
-    // Glass (held in the right claw)
-    if p.glass {
-        let pos = p.rightClaw
-        c.drawLayer { g in
-            g.translateBy(x: pos.x, y: pos.y)
-            g.rotate(by: .radians(-p.glassTilt))
-            var glass = Path()
-            glass.move(to: CGPoint(x: -5.2, y: -12.5)); glass.addLine(to: CGPoint(x: 5.2, y: -12.5))
-            glass.addLine(to: CGPoint(x: 3.9, y: 0)); glass.addLine(to: CGPoint(x: -3.9, y: 0))
-            glass.closeSubpath()
-            g.fill(glass, with: .color(.white.opacity(0.2)))
-            if p.glassLevel > 0.02 {
-                g.drawLayer { w in
-                    w.clip(to: glass)
-                    w.translateBy(x: 0, y: -12.5 * p.glassLevel)
-                    w.rotate(by: .radians(p.glassTilt))
-                    w.fill(Path(CGRect(x: -30, y: 0, width: 60, height: 60)), with: .color(water))
-                }
-            }
-            g.stroke(glass, with: .color(.white.opacity(0.92)),
-                     style: StrokeStyle(lineWidth: 1.1, lineJoin: .round))
-        }
-    }
+    drawGlass(&c, p)
 
     // Claws (pac-man style pincers, mouth pointing away from the shoulder)
     for (side, claw, snap) in [(-1.0, p.leftClaw, p.snapL), (1.0, p.rightClaw, p.snapR)] {
@@ -419,11 +409,219 @@ func drawCrab(_ ctx: inout GraphicsContext, _ p: CrabPose, _ t: Double) {
     }
 }
 
+/// The glass, held at the right hand.
+func drawGlass(_ c: inout GraphicsContext, _ p: CrabPose) {
+    guard p.glass else { return }
+    let pos = p.rightClaw
+    c.drawLayer { g in
+        g.translateBy(x: pos.x, y: pos.y)
+        g.rotate(by: .radians(-p.glassTilt))
+        var glass = Path()
+        glass.move(to: CGPoint(x: -5.2, y: -12.5)); glass.addLine(to: CGPoint(x: 5.2, y: -12.5))
+        glass.addLine(to: CGPoint(x: 3.9, y: 0)); glass.addLine(to: CGPoint(x: -3.9, y: 0))
+        glass.closeSubpath()
+        g.fill(glass, with: .color(.white.opacity(0.2)))
+        if p.glassLevel > 0.02 {
+            g.drawLayer { w in
+                w.clip(to: glass)
+                w.translateBy(x: 0, y: -12.5 * p.glassLevel)
+                w.rotate(by: .radians(p.glassTilt))
+                w.fill(Path(CGRect(x: -30, y: 0, width: 60, height: 60)), with: .color(water))
+            }
+        }
+        g.stroke(glass, with: .color(.white.opacity(0.92)), style: StrokeStyle(lineWidth: 1.1, lineJoin: .round))
+    }
+}
+
+// MARK: - The other animals
+
+private func oval(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> Path {
+    Path(ellipseIn: CGRect(x: x - w / 2, y: y - h / 2, width: w, height: h))   // centre + size
+}
+
+private func drawEyes(_ c: inout GraphicsContext, _ p: CrabPose, y: Double, dx: Double, r: Double, white: Bool) {
+    for ex in [32 - dx, 32 + dx] {
+        if white { c.fill(oval(ex, y, 2 * r, 2 * r * (p.happyEyes ? 1 : p.eyeOpen)), with: .color(.white)) }
+        if p.happyEyes {
+            var a = Path()
+            a.move(to: CGPoint(x: ex - r * 0.7, y: y + 1))
+            a.addQuadCurve(to: CGPoint(x: ex + r * 0.7, y: y + 1), control: CGPoint(x: ex, y: y - r))
+            c.stroke(a, with: .color(ink), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+        } else {
+            let pr = white ? r * 0.55 : r
+            let px = ex + p.look.x, py = y + p.look.y * 0.8
+            c.fill(oval(px, py, 2 * pr, 2 * pr * p.eyeOpen), with: .color(ink))
+            if p.eyeOpen > 0.5 { c.fill(oval(px + 0.6, py - 0.8, 1.2, 1.2), with: .color(.white)) }
+        }
+    }
+}
+
+private func drawMouth(_ c: inout GraphicsContext, _ p: CrabPose, y: Double, w: Double) {
+    if p.mouthOpen > 0.15 {
+        let h = 5 * p.mouthOpen
+        c.fill(oval(32, y + h / 2, 5.6, h), with: .color(ink))
+        c.fill(oval(32, y + h * 0.75, 3.4, h * 0.5), with: .color(Color(red: 1, green: 0.5, blue: 0.55)))
+    } else {
+        var m = Path()
+        m.move(to: CGPoint(x: 32 - w / 2, y: y))
+        m.addQuadCurve(to: CGPoint(x: 32 + w / 2, y: y), control: CGPoint(x: 32, y: y + 3.4))
+        c.stroke(m, with: .color(ink), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+    }
+}
+
+private func drawBlush(_ c: inout GraphicsContext, y: Double, dx: Double) {
+    for side in [-1.0, 1.0] {
+        c.fill(oval(32 + side * dx, y, 5.5, 3.2), with: .color(Color(red: 1, green: 0.45, blue: 0.55).opacity(0.55)))
+    }
+}
+
+private func drawFeet(_ c: inout GraphicsContext, _ p: CrabPose, _ t: Double, color: Color, tip: Color) {
+    for side in [-1.0, 1.0] {
+        let w = sin(t * p.legFreq + (side > 0 ? .pi : 0)) * p.legAmp * 0.5
+        c.fill(Path(roundedRect: CGRect(x: 32 + side * 9 - 3.5, y: 36, width: 7, height: 10 + w), cornerRadius: 3.5),
+               with: .color(color))
+        c.fill(oval(32 + side * 9, 44.5 + w, 8, 4), with: .color(tip))
+    }
+}
+
+/// Arms reach to the same hand positions the crab uses, so every animal waves and drinks alike.
+private func drawArms(_ c: inout GraphicsContext, _ p: CrabPose, color: Color, tip: Color) {
+    drawGlass(&c, p)
+    for (side, hand) in [(-1.0, p.leftClaw), (1.0, p.rightClaw)] {
+        var arm = Path()
+        arm.move(to: CGPoint(x: 32 + side * 12, y: 32)); arm.addLine(to: hand)
+        c.stroke(arm, with: .color(color), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+        c.fill(oval(hand.x, hand.y, 7.5, 7.5), with: .color(tip))
+    }
+}
+
+private func drawFish(_ c: inout GraphicsContext, _ p: CrabPose, _ t: Double) {
+    let body = Color(red: 1.0, green: 0.60, blue: 0.14), fin = Color(red: 0.93, green: 0.40, blue: 0.08)
+    let swish = sin(t * max(p.legFreq, 2) * 0.5) * 3
+    var tail = Path()
+    tail.move(to: CGPoint(x: 32, y: 36))
+    tail.addQuadCurve(to: CGPoint(x: 21 + swish, y: 50), control: CGPoint(x: 24, y: 40))
+    tail.addQuadCurve(to: CGPoint(x: 43 + swish, y: 50), control: CGPoint(x: 32 + swish, y: 43))
+    tail.addQuadCurve(to: CGPoint(x: 32, y: 36), control: CGPoint(x: 40, y: 40))
+    c.fill(tail, with: .color(fin))
+    var top = Path()
+    top.move(to: CGPoint(x: 22, y: 14))
+    top.addQuadCurve(to: CGPoint(x: 40, y: 12), control: CGPoint(x: 34, y: -1))
+    c.fill(top, with: .color(fin))
+    c.fill(oval(32, 25, 38, 30), with: .color(body))
+    c.fill(oval(32, 33, 26, 12), with: .color(Color(red: 1.0, green: 0.82, blue: 0.45)))
+    c.fill(oval(25, 14.5, 11, 4), with: .color(.white.opacity(0.35)))
+    drawEyes(&c, p, y: 21, dx: 8, r: 4.8, white: true)
+    drawBlush(&c, y: 28, dx: 13)
+    drawMouth(&c, p, y: 29, w: 5)
+    drawGlass(&c, p)
+    // Side fins, fanning out to the same spots the others use for hands
+    for (side, hand) in [(-1.0, p.leftClaw), (1.0, p.rightClaw)] {
+        let root = CGPoint(x: 32 + side * 17, y: 29)
+        let a = atan2(hand.y - root.y, hand.x - root.x)
+        let len = max(8, hypot(hand.x - root.x, hand.y - root.y) + 2)
+        func at(_ d: Double, _ turn: Double) -> CGPoint { CGPoint(x: root.x + d * cos(a + turn), y: root.y + d * sin(a + turn)) }
+        var f = Path()
+        f.move(to: root)
+        f.addQuadCurve(to: at(len, -0.3), control: at(len * 0.55, -0.55))
+        f.addQuadCurve(to: at(len, 0.3), control: at(len * 1.2, 0))
+        f.addQuadCurve(to: root, control: at(len * 0.55, 0.55))
+        c.fill(f, with: .color(fin))
+    }
+}
+
+private func drawDog(_ c: inout GraphicsContext, _ p: CrabPose, _ t: Double) {
+    let fur = Color(red: 0.89, green: 0.66, blue: 0.36), dark = Color(red: 0.76, green: 0.51, blue: 0.24)
+    let cream = Color(red: 0.98, green: 0.86, blue: 0.62)
+    let wag = sin(t * max(p.legFreq, 3)) * 3
+    for (x, y, d) in [(46.0, 37.0, 7.0), (50 + wag * 0.5, 33, 6), (52 + wag, 29, 7)] { c.fill(oval(x, y, d, d), with: .color(dark)) }
+    drawFeet(&c, p, t, color: fur, tip: cream)
+    c.fill(oval(32, 36, 24, 16), with: .color(fur))
+    // Curly head: a round base with puffs around the edge
+    c.fill(oval(32, 22, 29, 27), with: .color(fur))
+    for i in 0..<12 {
+        let a = Double(i) / 12 * 2 * .pi
+        c.fill(oval(32 + cos(a) * 13.5, 22 + sin(a) * 12.5, 8, 8), with: .color(fur))
+    }
+    for (x, y) in [(28.0, 9.0), (33, 7.5), (37, 10)] { c.fill(oval(x, y, 8, 8), with: .color(fur)) }
+    // Floppy curly ears
+    let flop = p.bounce * -0.3
+    for side in [-1.0, 1.0] {
+        for (x, y, d) in [(14.0, 17.0, 9.0), (17, 22, 10), (18, 28, 11), (17, 33, 9)] {
+            c.fill(oval(32 + side * x, y + flop, d, d), with: .color(dark))
+        }
+    }
+    c.fill(oval(32, 28, 17, 13), with: .color(cream))
+    drawEyes(&c, p, y: 19.5, dx: 7, r: 2.8, white: false)
+    c.fill(oval(32, 25.5, 6.5, 4.6), with: .color(ink))
+    c.fill(oval(31, 24.6, 2, 1.2), with: .color(.white.opacity(0.7)))
+    drawMouth(&c, p, y: 29, w: 7)
+    drawBlush(&c, y: 26, dx: 12)
+    drawArms(&c, p, color: fur, tip: cream)
+}
+
+private func drawPig(_ c: inout GraphicsContext, _ p: CrabPose, _ t: Double) {
+    let skin = Color(red: 1.0, green: 0.67, blue: 0.73), deep = Color(red: 0.91, green: 0.45, blue: 0.56)
+    var curl = Path()
+    curl.move(to: CGPoint(x: 45, y: 36))
+    curl.addCurve(to: CGPoint(x: 55, y: 30), control1: CGPoint(x: 60, y: 39), control2: CGPoint(x: 47, y: 27))
+    c.stroke(curl, with: .color(deep), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+    drawFeet(&c, p, t, color: skin, tip: deep)
+    for side in [-1.0, 1.0] {
+        var ear = Path()
+        ear.move(to: CGPoint(x: 32 + side * 6, y: 11))
+        ear.addQuadCurve(to: CGPoint(x: 32 + side * 19, y: 4), control: CGPoint(x: 32 + side * 10, y: 2))
+        ear.addQuadCurve(to: CGPoint(x: 32 + side * 17, y: 19), control: CGPoint(x: 32 + side * 21, y: 12))
+        c.fill(ear, with: .color(deep))
+    }
+    c.fill(oval(32, 25, 37, 32), with: .color(skin))
+    c.fill(oval(25, 14, 10, 4), with: .color(.white.opacity(0.35)))
+    drawEyes(&c, p, y: 19, dx: 9, r: 2.6, white: false)
+    c.fill(oval(32, 26, 14, 9.5), with: .color(deep))
+    for side in [-1.0, 1.0] { c.fill(oval(32 + side * 3, 26, 2.6, 4), with: .color(ink.opacity(0.75))) }
+    drawBlush(&c, y: 28, dx: 13)
+    drawMouth(&c, p, y: 33, w: 6)
+    drawArms(&c, p, color: skin, tip: deep)
+}
+
+private func drawFrog(_ c: inout GraphicsContext, _ p: CrabPose, _ t: Double) {
+    let green = Color(red: 0.42, green: 0.76, blue: 0.28), dark = Color(red: 0.26, green: 0.58, blue: 0.20)
+    drawFeet(&c, p, t, color: dark, tip: dark)
+    for ex in [23.0, 41.0] { c.fill(oval(ex, 15, 15, 15), with: .color(green)) }
+    c.fill(oval(32, 29, 39, 27), with: .color(green))
+    c.fill(oval(32, 36, 24, 11), with: .color(Color(red: 0.87, green: 0.95, blue: 0.62)))
+    drawEyes(&c, p, y: 14, dx: 9, r: 5, white: true)
+    drawBlush(&c, y: 28, dx: 13)
+    drawMouth(&c, p, y: 26, w: 15)
+    drawArms(&c, p, color: green, tip: dark)
+}
+
+/// Draws whichever animal was picked, with the same bounce, tilt and squash.
+func drawAnimal(_ ctx: inout GraphicsContext, _ animal: Animal, _ p: CrabPose, _ t: Double) {
+    if animal == .crab { drawCrab(&ctx, p, t); return }
+    var c = ctx
+    c.translateBy(x: 10, y: 6 + p.bounce)
+    c.translateBy(x: 32, y: p.pivotY)
+    c.rotate(by: .radians(p.tilt))
+    c.translateBy(x: -32, y: -p.pivotY)
+    c.translateBy(x: 32, y: 45)
+    c.scaleBy(x: 1 + (1 - p.squash) * 0.6, y: p.squash)
+    c.translateBy(x: -32, y: -45)
+    switch animal {
+    case .fish: drawFish(&c, p, t)
+    case .dog: drawDog(&c, p, t)
+    case .pig: drawPig(&c, p, t)
+    case .frog: drawFrog(&c, p, t)
+    case .crab: break
+    }
+}
+
 struct CrabView: View {
+    var animal = Animal.crab
     let pose: CrabPose
     let t: Double
     var body: some View {
-        Canvas { ctx, _ in drawCrab(&ctx, pose, t) }
+        Canvas { ctx, _ in drawAnimal(&ctx, animal, pose, t) }
             .frame(width: 84, height: 60)
     }
 }
@@ -444,7 +642,7 @@ struct NotchScene: View {
         let w = s.expanded ? pillW : s.notchW
         let h = s.expanded ? pillH : s.notchH
         let cx = Self.size.width / 2
-        let crabX = s.expanded ? cx - pillW / 2 + 14 + 54 : cx + s.notchW / 2 + 36
+        let crabX = s.expanded ? cx - pillW / 2 + 14 + 54 : cx
         let crabY = s.expanded ? s.notchH + 43 : s.notchH / 2 - 1
         let pose = makePose(s, t)
 
@@ -457,9 +655,9 @@ struct NotchScene: View {
             if s.phase == .alert { drops }
             if s.phase == .happy { hearts }
 
-            CrabView(pose: pose, t: t)
+            CrabView(animal: s.animal, pose: pose, t: t)
                 .scaleEffect(s.expanded ? 1.25 : 0.62)
-                .opacity(s.hidden && !s.expanded ? 0 : 1)
+                .opacity(s.expanded ? 1 : 0)   // only shows up for reminders
                 .position(x: crabX, y: crabY)
 
             textBlock(pillW: pillW)
@@ -481,7 +679,7 @@ struct NotchScene: View {
                 Text("Sip time!")
                     .font(.system(size: 17, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                Text("Your crab is parched 💧")
+                Text("Your \(s.animal.word) is parched 💧")
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(0.6))
                 HStack(spacing: 8) {
@@ -565,7 +763,7 @@ struct LiveNotch: View {
                 s: SceneState(phase: model.phase, expanded: model.expanded,
                               elapsed: tl.date.timeIntervalSince(model.phaseStart),
                               notchW: model.notchW, notchH: model.notchH,
-                              nextMinutes: model.nextMinutes, hidden: model.hidden || !model.needsOverlay),
+                              nextMinutes: model.nextMinutes, animal: model.animal),
                 t: tl.date.timeIntervalSinceReferenceDate,
                 onDrink: { model.drink() },
                 onLater: { model.later() })
@@ -593,12 +791,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var panel: NotchPanel!
     private var model: CrabModel!
     private var statusItem: NSStatusItem!
+    private let animalMenu = NSMenu()
     private let nextItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let pauseItem = NSMenuItem(title: "Pause for 1 hour", action: #selector(togglePause), keyEquivalent: "")
     private let hideItem = NSMenuItem(title: "Hide crab", action: #selector(toggleHidden), keyEquivalent: "")
     private var hotKeyRef: EventHotKeyRef?
     private var offKeyRef: EventHotKeyRef?
-    private var lastVisibilityCheck = Date.distantPast
     private let loginItem = NSMenuItem(title: "Launch at login", action: #selector(toggleLogin), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -685,6 +883,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(pauseItem)
         hideItem.target = self
         menu.addItem(hideItem)
+        let choose = NSMenuItem(title: "Choose animal", action: nil, keyEquivalent: "")
+        for a in Animal.allCases {
+            let item = animalMenu.addItem(withTitle: a.name, action: #selector(pickAnimal), keyEquivalent: "")
+            item.target = self
+            item.representedObject = a.rawValue
+        }
+        choose.submenu = animalMenu
+        menu.addItem(choose)
         menu.addItem(.separator())
         loginItem.target = self
         menu.addItem(loginItem)
@@ -692,41 +898,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = menu
     }
 
-    /// macOS can give the icon a slot in the menu bar and still not draw it, so the
-    /// frame alone isn't enough: look for a real menu bar window at that position.
-    private func iconIsOnScreen(notchRight: CGFloat) -> Bool {
-        guard let f = statusItem.button?.window?.frame, f.minX >= notchRight,
-              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
-        else { return false }
-        // The menu bar windows belong to Control Center on newer macOS, to the app itself on older ones.
-        var owners: Set<pid_t> = [ProcessInfo.processInfo.processIdentifier]
-        for a in NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter") {
-            owners.insert(a.processIdentifier)
-        }
-        let level = Int(CGWindowLevelForKey(.statusWindow))
-        return list.contains { w in
-            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, owners.contains(pid),
-                  w[kCGWindowLayer as String] as? Int == level,
-                  let b = w[kCGWindowBounds as String] as? [String: CGFloat], let x = b["X"] else { return false }
-            return abs(x - f.minX) < 8
-        }
-    }
-
     private func updateStatusIcon() {
         statusItem.isVisible = !model.hidden
-        let g = NotchGeometry.current()
-        if g.width == 0 {
-            model.needsOverlay = false   // no notch: the menu bar icon is always visible
-        } else if Date().timeIntervalSince(lastVisibilityCheck) > 1 {
-            lastVisibilityCheck = Date()
-            model.needsOverlay = !iconIsOnScreen(notchRight: g.screen.frame.midX + g.width / 2)
-        }
         let st = SceneState(phase: model.phase == .alert ? .alert : .idle, expanded: false,
                             elapsed: Date().timeIntervalSince(model.phaseStart),
-                            notchW: 0, notchH: 0, nextMinutes: 0)
+                            notchW: 0, notchH: 0, nextMinutes: 0, animal: model.animal)
         var pose = makePose(st, Date().timeIntervalSinceReferenceDate)
         pose.tilt *= 0.5
-        let r = ImageRenderer(content: CrabView(pose: pose, t: Date().timeIntervalSinceReferenceDate)
+        let r = ImageRenderer(content: CrabView(animal: model.animal, pose: pose, t: Date().timeIntervalSinceReferenceDate)
             .scaleEffect(0.5).frame(width: 42, height: 30))
         r.scale = 2
         if let img = r.nsImage, img.size.width > 0 {
@@ -739,11 +918,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         nextItem.title = model.paused ? "Paused" : "Next sip in ~\(model.nextMinutes) min"
         pauseItem.title = model.paused ? "Resume reminders" : "Pause for 1 hour"
-        hideItem.title = model.hidden ? "Show crab  (⌃⌥C)" : "Hide crab  (⌃⌥C)"
+        hideItem.title = "\(model.hidden ? "Show" : "Hide") \(model.animal.word)  (⌃⌥C)"
+        for item in animalMenu.items { item.state = item.representedObject as? String == model.animal.rawValue ? .on : .off }
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
 
     @objc private func toggleHidden() { model.hidden.toggle() }
+    @objc private func pickAnimal(_ item: NSMenuItem) {
+        if let raw = item.representedObject as? String, let a = Animal(rawValue: raw) { model.animal = a }
+    }
     /// Quits completely. The crab is visible again the next time the app is opened.
     @objc private func turnOff() {
         model.hidden = false
@@ -783,6 +966,21 @@ struct SnapshotFrame: View {
 
 @MainActor
 func runSnapshots(to dir: String) {
+    let sheet = VStack(spacing: 0) {
+        ForEach(Animal.allCases, id: \.self) { a in
+            HStack(spacing: 0) {
+                ForEach(Array([(Phase.idle, 1.0), (.idle, 6.8), (.alert, 0.35), (.drinking, 1.6), (.happy, 0.6)].enumerated()), id: \.offset) { _, c in
+                    CrabView(animal: a, pose: makePose(SceneState(phase: c.0, expanded: false, elapsed: c.1, notchW: 0, notchH: 0,
+                                                                  nextMinutes: 0, animal: a), c.0 == .idle ? c.1 : 3), t: c.0 == .idle ? c.1 : 3)
+                }
+            }
+        }
+    }.background(Color.black)
+    let sr = ImageRenderer(content: sheet)
+    sr.scale = 4
+    if let cg = sr.cgImage, let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) {
+        try? png.write(to: URL(fileURLWithPath: "\(dir)/animals.png"))
+    }
     func st(_ p: Phase, _ ex: Bool, _ e: Double) -> SceneState {
         SceneState(phase: p, expanded: ex, elapsed: e, notchW: 190, notchH: 32, nextMinutes: 27)
     }
@@ -804,12 +1002,46 @@ func runSnapshots(to dir: String) {
     }
 }
 
+// MARK: - App icon (build.sh turns this PNG into AppIcon.icns)
+
+struct AppIconView: View {
+    var body: some View {
+        var pose = CrabPose()
+        pose.leftClaw = clawPos(-1, 1.05)
+        pose.rightClaw = clawPos(1, 0.7)
+        pose.glass = true
+        pose.mouthOpen = 0.6
+        pose.look = CGPoint(x: 0, y: 0.3)
+        return ZStack {
+            RoundedRectangle(cornerRadius: 185, style: .continuous)
+                .fill(LinearGradient(colors: [Color(red: 0.72, green: 0.90, blue: 1.0), Color(red: 0.36, green: 0.68, blue: 0.95)],
+                                     startPoint: .top, endPoint: .bottom))
+                .frame(width: 824, height: 824)
+            CrabView(pose: pose, t: 0).scaleEffect(10.5)
+        }
+        .frame(width: 1024, height: 1024)
+    }
+}
+
+@MainActor
+func writeAppIcon(to path: String) -> Bool {
+    let r = ImageRenderer(content: AppIconView())
+    r.scale = 1
+    guard let cg = r.cgImage,
+          let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else { return false }
+    return (try? png.write(to: URL(fileURLWithPath: path))) != nil
+}
+
 // MARK: - Entry
 
 let args = CommandLine.arguments
 if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
     MainActor.assumeIsolated { runSnapshots(to: args[i + 1]) }
     exit(0)
+}
+
+if let i = args.firstIndex(of: "--icon"), i + 1 < args.count {
+    exit(MainActor.assumeIsolated { writeAppIcon(to: args[i + 1]) } ? 0 : 1)
 }
 
 let app = NSApplication.shared

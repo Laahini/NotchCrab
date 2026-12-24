@@ -26,3 +26,7 @@ open -n NotchCrab.app --args --demo
 Reminders keep firing while the crab is hidden. The crab menu also has remind now, reset timer, pause for 1 hour and launch at login.
 
 Requires macOS 13 or later.
+
+## Animals
+
+Pick a crab, fish, goldendoodle, pig or frog from **Choose animal** in the menu bar menu.
