@@ -865,7 +865,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func buildStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: 32)
         statusItem.button?.title = "🦀"
         updateStatusIcon()
         let iconTimer = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in
@@ -905,8 +905,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                             notchW: 0, notchH: 0, nextMinutes: 0, animal: model.animal)
         var pose = makePose(st, Date().timeIntervalSinceReferenceDate)
         pose.tilt *= 0.5
+        // Snug while resting; wider only during reminders so raised arms aren't cut off.
+        let width: CGFloat = st.phase == .alert ? 36 : 32
+        if statusItem.length != width { statusItem.length = width }
         let r = ImageRenderer(content: CrabView(animal: model.animal, pose: pose, t: Date().timeIntervalSinceReferenceDate)
-            .scaleEffect(0.5).frame(width: 42, height: 30))
+            .scaleEffect(0.5).offset(x: st.phase == .alert ? 0 : -1).frame(width: width, height: 30))
         r.scale = 2
         if let img = r.nsImage, img.size.width > 0 {
             img.isTemplate = false
